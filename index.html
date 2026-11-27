@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Gym Log">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Gym Log</title>
+<style>
+/* VOICE: a training notebook - terse, numeric, nothing decorative.
+   IDEA: the gym whiteboard at 6 am: black ground, chalk-white numbers, coloured gym tags.
+   PICTURE: the set table itself; numbers are the largest thing on screen.
+   COLOUR and TYPE: true black OLED, chalk ink, one blue action accent; MG orange, Bay teal. System font (works offline).
+   LAYOUT: one column, thumb-reach actions at the bottom, sheets slide up for input. */
+:root{
+  color-scheme:dark;
+  --bg:#000;--s1:#0f0f12;--s2:#18181d;--s3:#222229;--line:#26262d;
+  --ink:#f4f4f5;--mute:#8d8d96;--dim:#5d5d66;
+  --acc:#4c8dff;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;
+  --mg:#ff9f43;--bay:#2dd4bf;
+  --r:14px;
+  --safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);height:100%}
+body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;overflow-x:clip;touch-action:manipulation}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+input,select{background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.num{font-variant-numeric:tabular-nums}
+#top{position:sticky;top:0;z-index:5;background:rgba(0,0,0,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  padding:calc(var(--safe-t) + 8px) 16px 8px;border-bottom:1px solid var(--line)}
+.toprow{display:flex;align-items:center;gap:10px}
+.toprow h1{font-size:22px;line-height:1.1;margin:0;flex:1;font-weight:700;letter-spacing:-.01em}
+.unit{display:flex;background:var(--s2);border-radius:999px;padding:3px;border:1px solid var(--line)}
+.unit button{padding:6px 12px;border-radius:999px;font-size:14px;font-weight:600;color:var(--mute);min-height:32px}
+.unit button.on{background:var(--ink);color:#000}
+.status{font-size:12px;color:var(--mute);margin-top:4px;display:flex;gap:6px;align-items:center}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--mute);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+main{padding:12px 16px calc(96px + var(--safe-b))}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(4,1fr);
+  background:rgba(10,10,12,.96);border-top:1px solid var(--line);padding:6px 6px calc(6px + var(--safe-b))}
+nav button{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--mute);min-height:48px;justify-content:center;border-radius:10px}
+nav button.on{color:var(--ink)}
+nav svg{width:24px;height:24px}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:8px}
+.grow{flex:1}
+.muted{color:var(--mute)}.small{font-size:13px}.tiny{font-size:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;background:var(--s2);border:1px solid var(--line);font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.full{width:100%}
+.btn.ghost{background:none}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;background:var(--s2);border:1px solid var(--line);font-size:14px;color:var(--ink);white-space:nowrap}
+.chip.on{background:var(--ink);color:#000;border-color:var(--ink)}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.gtag{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+h2{font-size:17px;margin:18px 0 8px}
+h3{font-size:16px;margin:0}
+/* calendar */
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal .wd{font-size:12px;color:var(--dim);padding:4px 0}
+.cal button{aspect-ratio:1;border-radius:50%;font-size:15px;display:flex;align-items:center;justify-content:center;position:relative}
+.cal button.has{background:var(--s3);font-weight:600}
+.cal button.sel{outline:2px solid var(--ink)}
+.cal button.today{color:var(--acc)}
+.cal button i{position:absolute;bottom:3px;left:50%;transform:translateX(-50%);display:flex;gap:2px}
+.cal button i b{width:5px;height:5px;border-radius:50%}
+/* set table */
+.sets{width:100%;border-collapse:collapse;margin-top:8px}
+.sets th{font-size:11px;font-weight:600;color:var(--dim);text-align:left;padding:4px 4px;text-transform:none}
+.sets td{padding:3px 2px;border-top:1px solid var(--line)}
+.sets td:first-child{width:28px;color:var(--mute);text-align:center;font-size:14px}
+.cell{width:100%;min-height:44px;border-radius:10px;background:var(--s2);font-size:18px;font-weight:600;text-align:center;padding:0 4px}
+.cell.empty{color:var(--dim);font-weight:400}
+.cell.var{font-size:13px;font-weight:600;text-align:left;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell.editing{outline:2px solid var(--acc)}
+.tick{width:44px;height:44px;border-radius:50%;border:2px solid var(--s3);display:flex;align-items:center;justify-content:center}
+.tick.on{background:var(--ok);border-color:var(--ok);color:#000}
+.tick svg{width:20px;height:20px}
+.warm td:first-child{color:var(--warn)}
+.last{font-size:12px;color:var(--mute);margin-top:4px}
+.exname{font-size:17px;font-weight:700;color:var(--ink);text-align:left}
+.banner{border-radius:12px;padding:10px 12px;font-size:14px;background:#2a2108;color:#fde68a;border:1px solid #5b4510;margin-bottom:12px}
+/* history */
+.hist{border-top:1px solid var(--line);padding:10px 0}
+.hist .sl{display:flex;gap:10px;font-size:15px;padding:2px 0}
+.hist .sl .w{min-width:84px;text-align:right;font-weight:600}
+.fig{position:relative;height:180px;margin:6px 0 4px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.list button.item{display:flex;width:100%;text-align:left;padding:12px 4px;border-bottom:1px solid var(--line);gap:10px;align-items:center;min-height:52px}
+/* sheets */
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;display:none}
+#scrim.on{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--s1);border-top:1px solid var(--line);border-radius:18px 18px 0 0;
+  padding:12px 12px calc(12px + var(--safe-b));transform:translateY(105%);transition:transform .22s ease;max-height:86vh;overflow:auto}
+.sheet.on{transform:none}
+@media (prefers-reduced-motion:reduce){.sheet{transition:none}}
+.kp-head{display:flex;justify-content:space-between;align-items:baseline;padding:4px 6px 10px}
+.kp-val{font-size:34px;font-weight:700}
+.kp{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.kp button{min-height:54px;border-radius:12px;background:var(--s2);border:1px solid var(--line);font-size:22px;font-weight:600}
+.kp button.alt{font-size:16px;color:var(--mute)}
+.kp button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-size:17px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(84px + var(--safe-b));z-index:30;background:var(--ink);color:#000;border-radius:12px;padding:12px 14px;font-size:14px;font-weight:600;display:none}
+#toast.on{display:block}
+.empty-state{text-align:center;padding:40px 12px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header id="top"></header>
+<main id="view"></main>
+<nav id="tabs"></nav>
+<div id="scrim"></div>
+<div id="sheet" class="sheet" role="dialog" aria-modal="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

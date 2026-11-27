@@ -1,0 +1,13 @@
+# Personal data must never be committed to this public repo.
+*.json
+*.fnw
+*.csv
+seed.json
+private/
+backups/
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
