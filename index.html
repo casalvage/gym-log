@@ -37,7 +37,9 @@ input:focus,select:focus,button:focus-visible{outline:2px solid var(--acc);outli
 #top{position:sticky;top:0;z-index:5;background:rgba(0,0,0,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   padding:calc(var(--safe-t) + 8px) 16px 8px;border-bottom:1px solid var(--line)}
 .toprow{display:flex;align-items:center;gap:10px}
-.toprow h1{font-size:22px;line-height:1.1;margin:0;flex:1;font-weight:700;letter-spacing:-.01em}
+.toprow h1{font-size:22px;line-height:1.1;margin:0;flex:1;font-weight:700;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clock{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 10px;border-radius:999px;background:var(--s2);border:1px solid var(--line);font-size:15px;font-weight:700;color:var(--ok);flex:none}
+.clock b{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 .unit{display:flex;background:var(--s2);border-radius:999px;padding:3px;border:1px solid var(--line)}
 .unit button{padding:6px 12px;border-radius:999px;font-size:14px;font-weight:600;color:var(--mute);min-height:32px}
 .unit button.on{background:var(--ink);color:#000}
@@ -103,6 +105,10 @@ h3{font-size:16px;margin:0}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;background:var(--s1);border-top:1px solid var(--line);border-radius:18px 18px 0 0;
   padding:12px 12px calc(12px + var(--safe-b));transform:translateY(105%);transition:transform .22s ease;max-height:86vh;overflow:auto}
 .sheet.on{transform:none}
+/* full sheet (exercise picker): pinned to the top, list scrolls inside, height follows the keyboard (see fitSheet) */
+.sheet.full{top:0;height:100%;max-height:none;border-radius:0;border-top:0;display:flex;flex-direction:column;overflow:hidden;
+  padding:calc(var(--safe-t) + 10px) 12px 0}
+.sheet.full .scroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:12px}
 @media (prefers-reduced-motion:reduce){.sheet{transition:none}}
 .kp-head{display:flex;justify-content:space-between;align-items:baseline;padding:4px 6px 10px}
 .kp-val{font-size:34px;font-weight:700}

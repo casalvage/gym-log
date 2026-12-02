@@ -1,5 +1,5 @@
 /* Offline cache for the app shell. Workout data is NOT here - it lives in IndexedDB. */
-const CACHE = 'gymlog-v0.1.0';
+const CACHE = 'gymlog-v0.2.0';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

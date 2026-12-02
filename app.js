@@ -1,7 +1,7 @@
-/* Gym Log v0.1 - offline workout log. All data stays on this device (IndexedDB). */
+/* Gym Log v0.2 - offline workout log. All data stays on this device (IndexedDB). */
 {
 'use strict';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const F = 2.205;                       // Atman's kg -> lbs factor
 const BOTH_GYMS_FROM = '2024-08-01';
 const GYM_COLORS = { MG: 'var(--mg)', Bay: 'var(--bay)' };
@@ -51,7 +51,7 @@ const store = {
 let S = null;          // the whole dataset
 let EX = new Map();    // exerciseId -> exercise
 let saveTimer = null, saveOk = true;
-const ui = { tab: 'today', view: null, month: null, day: null, wid: null, exId: null, hGym: 'all', hVar: 'all', exQ: '', from: null };
+const ui = { tab: 'today', view: null, month: null, day: null, wid: null, exId: null, hGym: 'all', hTags: [], hNone: false, exQ: '', from: null };
 
 function blankState() {
   return { app: 'gymlog', schema: 1, exportedAt: null, source: 'new',
@@ -153,13 +153,28 @@ function previousEntry(exId, beforeIso, gym) {      // most recent earlier sessi
   }
   return any;
 }
-function variationsFor(exId) {
+/* Variations are tags. Stored as one string joined by " + " (e.g. "BB + Rest-pause"), the same format the
+   FitNotes import already uses, so v0.1 and old backups read it unchanged. */
+const VSEP = ' + ';
+const tagsOf = s => (s && s.variation ? s.variation.split(VSEP).map(t => t.trim()).filter(Boolean) : []);
+const joinTags = tags => [...new Set(tags.map(t => t.trim()).filter(Boolean))].join(VSEP);
+const cleanTag = v => String(v || '').replace(/\+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+function tagCounts(exId) {          // exId given: this exercise only; null: every exercise
   const c = new Map();
-  for (const w of S.workouts) for (const e of w.entries) if (e.exerciseId === exId) for (const s of e.sets) if (s.variation) c.set(s.variation, (c.get(s.variation) || 0) + 1);
-  return [...c.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+  for (const w of S.workouts) for (const e of w.entries) if (!exId || e.exerciseId === exId) for (const s of e.sets) for (const t of tagsOf(s)) c.set(t, (c.get(t) || 0) + 1);
+  return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
 }
 
 /* ---------------- header + tabs ---------------- */
+/* Workout clock: time since the active workout started. Worked out from the start time on every tick,
+   so it stays right after the phone was locked or the app was in the background. */
+function elapsed(startIso) {
+  const t = Math.max(0, Math.floor((Date.now() - new Date(startIso)) / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+  return h ? `${h}:${pad2(m)}:${pad2(sec)}` : `${m}:${pad2(sec)}`;
+}
+function tickClock() { const el = $('#clock'), a = S && activeWorkout(); if (el && a) el.textContent = elapsed(a.start); }
+setInterval(tickClock, 1000);
 function backupStatus() {
   const t = S.meta.lastCopyAt;
   if (!t) return { cls: 'bad', text: 'No backup saved from this app yet' };
@@ -170,8 +185,9 @@ function backupStatus() {
 function renderTop() {
   if (!S) return;
   const titles = { today: 'Today', log: 'Log', exercises: 'Exercises', settings: 'Settings' };
-  const st = backupStatus();
+  const st = backupStatus(); const a = activeWorkout();
   $('#top').innerHTML = `<div class="toprow"><h1>${esc(ui.view === 'history' ? (EX.get(ui.exId) || {}).name || 'History' : titles[ui.tab])}</h1>
+    ${a ? `<button class="clock num" data-act="openActive" aria-label="Time since workout started"><b></b><span id="clock">${elapsed(a.start)}</span></button>` : ''}
     <div class="unit" role="group" aria-label="Weight unit">
       <button data-act="unit" data-u="kg" class="${unit() === 'kg' ? 'on' : ''}" aria-pressed="${unit() === 'kg'}">kg</button>
       <button data-act="unit" data-u="lbs" class="${unit() === 'lbs' ? 'on' : ''}" aria-pressed="${unit() === 'lbs'}">lbs</button></div></div>
@@ -313,7 +329,8 @@ function historySessions() {
     for (const e of w.entries) {
       if (e.exerciseId !== ui.exId) continue;
       let sets = e.sets.filter(s => !s.warmup);
-      if (ui.hVar !== 'all') sets = sets.filter(s => (s.variation || '__none') === ui.hVar);
+      if (ui.hNone) sets = sets.filter(s => !tagsOf(s).length);
+      else if (ui.hTags.length) sets = sets.filter(s => { const t = tagsOf(s); return ui.hTags.every(h => t.includes(h)); });
       if (sets.length) out.push({ w, e, sets });
     }
   }
@@ -328,16 +345,19 @@ function metricOf(x, s) {
 }
 function viewHistory() {
   const x = EX.get(ui.exId); if (!x) { ui.view = null; return viewExercises(); }
-  const gyms = new Set(), vars = new Set();
-  for (const w of S.workouts) for (const e of w.entries) if (e.exerciseId === x.id) { gyms.add(w.gym || '__none'); for (const s of e.sets) vars.add(s.variation || '__none'); }
+  const gyms = new Set(); let untagged = false;
+  for (const w of S.workouts) for (const e of w.entries) if (e.exerciseId === x.id) { gyms.add(w.gym || '__none'); if (e.sets.some(s => !tagsOf(s).length)) untagged = true; }
   const gchips = ['all', ...S.gyms.map(g => g.id).filter(id => gyms.has(id)), ...(gyms.has('__none') ? ['__none'] : [])];
-  const vchips = ['all', ...[...vars].filter(v => v !== '__none').sort(), ...(vars.has('__none') ? ['__none'] : [])];
-  const lbl = v => v === 'all' ? 'All' : v === '__none' ? 'None' : v;
+  const tags = tagCounts(x.id);
+  const vOn = v => v === 'all' ? (!ui.hNone && !ui.hTags.length) : v === '__none' ? ui.hNone : ui.hTags.includes(v);
+  const vchips = ['all', ...tags, ...(untagged ? ['__none'] : [])];
+  const lbl = v => v === 'all' ? 'All variations' : v === '__none' ? 'No variation' : v;
   const glbl = v => v === 'all' ? 'All gyms' : v === '__none' ? 'Unassigned' : gymName(v);
   const sess = historySessions();
   return `<div class="row" style="margin-bottom:8px"><button class="btn ghost" data-act="back">‹ Back</button></div>
     <div class="chips" style="margin-bottom:8px">${gchips.map(g => `<button class="chip ${ui.hGym === g ? 'on' : ''}" data-act="hGym" data-v="${esc(g)}">${esc(glbl(g))}</button>`).join('')}</div>
-    <div class="chips" style="margin-bottom:10px">${vchips.map(v => `<button class="chip ${ui.hVar === v ? 'on' : ''}" data-act="hVar" data-v="${esc(v)}">${esc(lbl(v))}</button>`).join('')}</div>
+    <div class="chips" style="margin-bottom:${ui.hTags.length > 1 ? 4 : 10}px">${vchips.map(v => `<button class="chip ${vOn(v) ? 'on' : ''}" data-act="hVar" data-v="${esc(v)}" aria-pressed="${vOn(v)}">${esc(lbl(v))}</button>`).join('')}</div>
+    ${ui.hTags.length > 1 ? `<p class="tiny muted" style="margin:0 0 10px">Sets tagged ${esc(ui.hTags.join(' and '))}</p>` : ''}
     <div class="card"><div class="small muted">Best ${x.fields.includes('weight') ? (x.loadType === 'machine' ? 'reading' : unit()) : 'value'} per session · ${sess.length} session${sess.length === 1 ? '' : 's'}</div>
       <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Progress chart"></svg></div></div>
     ${sess.length ? sess.map(({ w, e, sets }) => `<div class="hist"><div class="row small"><span class="grow muted">${fmtDate(w.start)} · ${esc(w.name || 'Workout')}</span>${gymTag(w.gym)}</div>
@@ -396,8 +416,22 @@ function viewSettings() {
 }
 
 /* ---------------- sheets ---------------- */
-function openSheet(html) { $('#sheet').innerHTML = html; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); }
-function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); K = null; document.querySelectorAll('.cell.editing').forEach(c => c.classList.remove('editing')); }
+function openSheet(html, opt = {}) {
+  const sh = $('#sheet'); sh.innerHTML = html; sh.classList.toggle('full', !!opt.full); fitSheet();
+  sh.classList.add('on'); $('#scrim').classList.add('on');
+}
+function closeSheet() {
+  const sh = $('#sheet'); sh.classList.remove('on'); $('#scrim').classList.remove('on'); K = null; VS = null;
+  document.querySelectorAll('.cell.editing').forEach(c => c.classList.remove('editing'));
+  if (document.activeElement && sh.contains(document.activeElement)) document.activeElement.blur();
+}
+/* A full sheet tracks the visible area (iOS shrinks it when the keyboard opens), so its list ends at the keyboard's top edge. */
+function fitSheet() {
+  const sh = $('#sheet'), vv = window.visualViewport;
+  if (!sh.classList.contains('full') || !vv) { sh.style.top = sh.style.height = ''; return; }
+  sh.style.top = `${Math.max(0, vv.offsetTop)}px`; sh.style.height = `${vv.height}px`;
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', fitSheet); visualViewport.addEventListener('scroll', fitSheet); }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 function confirmSheet(text, okLabel, act, data = '') {
   openSheet(`<p style="margin:6px 4px 14px">${text}</p><button class="btn pri full" data-act="${act}" ${data}>${esc(okLabel)}</button>
@@ -545,9 +579,14 @@ const act = {
     save(); closeSheet(); render();
     const cards = document.querySelectorAll('#view .card'); cards[cards.length - 1]?.scrollIntoView({ block: 'center' });
   },
-  history(d) { if (ui.view === 'workout') ui.from = { view: 'workout', wid: ui.wid }; ui.view = 'history'; ui.exId = d.x; ui.hGym = 'all'; ui.hVar = 'all'; render(); scrollTo(0, 0); },
+  history(d) { if (ui.view === 'workout') ui.from = { view: 'workout', wid: ui.wid }; ui.view = 'history'; ui.exId = d.x; ui.hGym = 'all'; ui.hTags = []; ui.hNone = false; render(); scrollTo(0, 0); },
   hGym(d) { ui.hGym = d.v; render(); },
-  hVar(d) { ui.hVar = d.v; render(); },
+  hVar(d) {                       // tags combine (AND): pick BB and Rest-pause to see sets that had both
+    if (d.v === 'all') { ui.hTags = []; ui.hNone = false; }
+    else if (d.v === '__none') { ui.hNone = !ui.hNone; ui.hTags = []; }
+    else { ui.hNone = false; ui.hTags = ui.hTags.includes(d.v) ? ui.hTags.filter(t => t !== d.v) : [...ui.hTags, d.v]; }
+    render();
+  },
   edit(d) { openKeypad(+d.e, +d.s, d.f); },
   key(d) { if (K) keypadKey(d.k); },
   delSet() { const w = curW(); const e = w.entries[K.ei]; e.sets.splice(K.si, 1); save(); closeSheet(); render(); },
@@ -557,20 +596,26 @@ const act = {
     e.sets.push(last ? { ...last, done: false, warmup: false } : blankSet(EX.get(e.exerciseId)));
     save(); render();
   },
-  variation(d) {
-    const ei = +d.e, si = +d.s; const e = curW().entries[ei]; const cur = e.sets[si].variation || '';
-    const vs = variationsFor(e.exerciseId);
-    openSheet(`<h3 style="margin:4px 4px 4px">Variation · set ${si + 1}</h3><p class="tiny muted" style="margin:0 4px 10px">Applies to this set and the sets below it.</p>
-      <div class="chips" style="flex-wrap:wrap">${['', ...vs].map(v => `<button class="chip ${v === cur ? 'on' : ''}" data-act="setVar" data-e="${ei}" data-s="${si}" data-v="${esc(v)}">${esc(v || 'None')}</button>`).join('')}</div>
-      <div class="row" style="margin-top:12px"><input id="newvar" placeholder="New variation, e.g. Rest-pause" maxlength="40" aria-label="New variation">
-      <button class="btn pri" data-act="setVar" data-e="${ei}" data-s="${si}" data-new="1">Add</button></div>
-      <button class="btn ghost full" style="margin-top:8px" data-act="close">Close</button>`);
+  variation(d) { const e = curW().entries[+d.e]; VS = { ei: +d.e, si: +d.s, sel: tagsOf(e.sets[+d.s]) }; renderVarSheet(); },
+  varTag(d) {                     // toggle one tag in place (no re-render, so a half-typed new tag survives)
+    if (!VS) return;
+    VS.sel = VS.sel.includes(d.v) ? VS.sel.filter(t => t !== d.v) : [...VS.sel, d.v];
+    document.querySelectorAll('#sheet [data-act="varTag"]').forEach(b => { const on = VS.sel.includes(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('#varsel').textContent = VS.sel.length ? VS.sel.join(VSEP) : 'None';
   },
-  setVar(d) {
-    const v = d.new ? ($('#newvar').value || '').trim() : d.v;
-    if (d.new && !v) return;
-    const e = curW().entries[+d.e];
-    for (let i = +d.s; i < e.sets.length; i++) e.sets[i].variation = v;
+  varClear() { if (!VS) return; VS.sel = []; renderVarSheet(); },
+  varNew() {
+    if (!VS) return;
+    const v = cleanTag($('#newvar') && $('#newvar').value); if (!v) return;
+    const hit = tagCounts(null).find(t => t.toLowerCase() === v.toLowerCase()) || v;   // reuse existing spelling
+    if (!VS.sel.includes(hit)) VS.sel.push(hit);
+    renderVarSheet();
+  },
+  varApply(d) {
+    if (!VS) return;
+    const e = curW().entries[VS.ei]; const v = joinTags(VS.sel);
+    const last = d.only ? VS.si : e.sets.length - 1;
+    for (let i = VS.si; i <= last; i++) e.sets[i].variation = v;
     save(); closeSheet(); render();
   },
   entryMenu(d) {
@@ -606,13 +651,34 @@ const act = {
   saveBackup() { shareOrDownload(backupBlob(), `gymlog-backup_${stamp()}.json`, 'manual'); },
   exportCsv() { shareOrDownload(csvBlob(), `gymlog-sets_${stamp()}.csv`, 'spreadsheet'); },
   doRestore() { if (!pendingRestore) return; S = normalize(pendingRestore); pendingRestore = null; reindex(); save(true); closeSheet(); ui.view = null; ui.month = null; render(); toast('Backup restored'); },
+  openActive() { const a = activeWorkout(); if (!a) return; closeSheet(); ui.tab = 'today'; ui.view = 'workout'; ui.wid = a.id; render(); scrollTo(0, 0); },
   close() { pendingRestore = null; closeSheet(); }
 };
+let VS = null;   // variation sheet: {ei, si, sel: [tags]}
+function renderVarSheet() {
+  const e = curW().entries[VS.ei];
+  const mine = tagCounts(e.exerciseId);
+  const others = tagCounts(null).filter(t => !mine.includes(t)).slice(0, 24);
+  const extra = VS.sel.filter(t => !mine.includes(t) && !others.includes(t));      // newly typed tags
+  const chip = t => `<button class="chip ${VS.sel.includes(t) ? 'on' : ''}" data-act="varTag" data-v="${esc(t)}" aria-pressed="${VS.sel.includes(t)}">${esc(t)}</button>`;
+  const below = e.sets.length - 1 - VS.si;
+  openSheet(`<div class="row" style="margin:4px 4px 2px"><h3 class="grow">Variation · set ${VS.si + 1}</h3><button class="btn ghost small" style="min-height:36px" data-act="varClear">Clear</button></div>
+    <p class="small" style="margin:0 4px 10px">Selected: <b id="varsel" style="color:var(--acc)">${esc(VS.sel.length ? VS.sel.join(VSEP) : 'None')}</b></p>
+    <p class="tiny muted" style="margin:0 4px 6px">Tap as many as apply.</p>
+    <div class="chips" style="flex-wrap:wrap">${[...mine, ...extra].map(chip).join('') || '<span class="small muted">None used on this exercise yet.</span>'}</div>
+    ${others.length ? `<p class="tiny muted" style="margin:12px 4px 6px">Used on other exercises</p><div class="chips" style="flex-wrap:wrap">${others.map(chip).join('')}</div>` : ''}
+    <div class="row" style="margin-top:12px"><input id="newvar" placeholder="New, e.g. Rest-pause" maxlength="30" aria-label="New variation" enterkeyhint="done">
+    <button class="btn" data-act="varNew">Add</button></div>
+    <button class="btn pri full" style="margin-top:12px" data-act="varApply">${below > 0 ? `Apply to set ${VS.si + 1} and the ${below} below` : `Apply to set ${VS.si + 1}`}</button>
+    ${below > 0 ? `<button class="btn full" style="margin-top:8px" data-act="varApply" data-only="1">This set only</button>` : ''}
+    <button class="btn ghost full" style="margin-top:8px" data-act="close">Cancel</button>`);
+}
 let pickerQ = '';
 function renderPicker() {
-  openSheet(`<input type="search" id="pq" placeholder="Search or create exercise" aria-label="Search exercises" data-act-input="pq" value="${esc(pickerQ)}">
-    <div id="pqlist" class="list" style="margin-top:6px">${pickerListHtml()}</div>
-    <button class="btn ghost full" style="margin-top:8px" data-act="close">Cancel</button>`);
+  // Full-height sheet pinned to the top: the search box and results stay above the keyboard however short the list gets.
+  openSheet(`<div class="row" style="padding:0 2px 8px"><input type="search" id="pq" placeholder="Search or create exercise" aria-label="Search exercises" data-act-input="pq" value="${esc(pickerQ)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <button class="btn ghost" style="padding:0 10px" data-act="close">Cancel</button></div>
+    <div id="pqlist" class="list scroll">${pickerListHtml()}</div>`, { full: true });
   setTimeout(() => { const i = $('#pq'); if (i) i.focus(); }, 250);
 }
 function pickerListHtml() {
@@ -624,8 +690,8 @@ function pickerListHtml() {
 }
 const inputs = {
   wname(el) { const w = curW(); if (w) { w.name = el.value.slice(0, 60); save(); } },
-  exq(el) { ui.exQ = el.value; const l = $('#exlist'); if (l) l.innerHTML = exerciseListHtml(); },
-  pq(el) { pickerQ = el.value; const l = $('#pqlist'); if (l) l.innerHTML = pickerListHtml(); },
+  exq(el) { ui.exQ = el.value; const l = $('#exlist'); if (l) l.innerHTML = exerciseListHtml(); if (scrollY > 0) scrollTo(0, 0); },
+  pq(el) { pickerQ = el.value; const l = $('#pqlist'); if (l) { l.innerHTML = pickerListHtml(); l.scrollTop = 0; } },
   gymname(el) { const g = S.gyms.find(g => g.id === el.dataset.g); const v = el.value.trim(); if (g && v) { g.name = v.slice(0, 40); save(); renderTop(); } },
   icloud(el) { S.settings.icloudOnFinish = el.value; save(); },
   async restore(el) {
@@ -648,7 +714,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.actInput; if (k && k !== 'restore' && k !== 'icloud' && inputs[k]) inputs[k](e.target); });
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.actInput; if (k === 'restore' || k === 'icloud') inputs[k](e.target); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S) save(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S) save(true); else tickClock(); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'newvar') { e.preventDefault(); act.varNew(); } });
 
 /* ---------------- boot ---------------- */
 (async function boot() {
