@@ -1,7 +1,7 @@
-/* Gym Log v0.2 - offline workout log. All data stays on this device (IndexedDB). */
+/* Gym Log v0.3 - offline workout log. All data stays on this device (IndexedDB). */
 {
 'use strict';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const F = 2.205;                       // Atman's kg -> lbs factor
 const BOTH_GYMS_FROM = '2024-08-01';
 const GYM_COLORS = { MG: 'var(--mg)', Bay: 'var(--bay)' };
@@ -62,6 +62,7 @@ function normalize(s) {
   s.gyms = s.gyms && s.gyms.length ? s.gyms : [{ id: 'MG', name: 'MG' }, { id: 'Bay', name: 'Bay' }];
   s.meta = Object.assign({ lastCopyAt: null, lastCopyHow: null }, s.meta || {});
   s.exercises = s.exercises || []; s.workouts = s.workouts || []; s.routines = s.routines || [];
+  mergeTagSpellings(s);
   s.workouts.sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
   return s;
 }
@@ -159,6 +160,16 @@ const VSEP = ' + ';
 const tagsOf = s => (s && s.variation ? s.variation.split(VSEP).map(t => t.trim()).filter(Boolean) : []);
 const joinTags = tags => [...new Set(tags.map(t => t.trim()).filter(Boolean))].join(VSEP);
 const cleanTag = v => String(v || '').replace(/\+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+/* One spelling per technique. Runs every time data is loaded (phone or restored backup) and on every new tag,
+   so old spellings are folded in and cannot come back. Only sets carrying an old spelling are touched. */
+const TAG_ALIASES = [[/^rep[\s-]*paused?$/i, 'Rep pause']];
+const canonTag = t => { const hit = TAG_ALIASES.find(([re]) => re.test(t)); return hit ? hit[1] : t; };
+function mergeTagSpellings(s) {
+  for (const w of s.workouts) for (const e of w.entries) for (const st of e.sets) {
+    const tags = tagsOf(st);
+    if (tags.some(t => canonTag(t) !== t)) st.variation = joinTags(tags.map(canonTag));
+  }
+}
 function tagCounts(exId) {          // exId given: this exercise only; null: every exercise
   const c = new Map();
   for (const w of S.workouts) for (const e of w.entries) if (!exId || e.exerciseId === exId) for (const s of e.sets) for (const t of tagsOf(s)) c.set(t, (c.get(t) || 0) + 1);
@@ -310,16 +321,25 @@ function blankSet(x) {
 
 /* ---------------- Exercises + History ---------------- */
 function viewExercises() {
-  return `<input type="search" placeholder="Search exercises" aria-label="Search exercises" data-act-input="exq" value="${esc(ui.exQ)}" style="margin-bottom:8px">
+  return `<div class="row" style="margin-bottom:8px"><input type="search" placeholder="Search exercises" aria-label="Search exercises" data-act-input="exq" value="${esc(ui.exQ)}">
+      <button class="btn" style="flex:none" data-act="newExercise" aria-label="New exercise">+ New</button></div>
     <div id="exlist">${exerciseListHtml()}</div>`;
 }
 function exerciseListHtml() {     // list re-renders on typing; the search box itself is never replaced (keeps the iOS keyboard open)
   const lu = lastUsedMap(); const q = ui.exQ.trim().toLowerCase();
   const list = S.exercises.filter(x => !q || x.name.toLowerCase().includes(q))
-    .sort((a, b) => (lu.get(b.id) || '').localeCompare(lu.get(a.id) || '') || a.name.localeCompare(b.name)).slice(0, 120);
-  return `<div class="list">${list.map(x => `<button class="item" data-act="history" data-x="${esc(x.id)}"><div class="grow"><div style="font-weight:600">${esc(x.name)}</div>
+    .sort(byRecent(lu)).slice(0, 120);
+  return `<div class="list">${createRow(ui.exQ)}${list.map(x => `<button class="item" data-act="history" data-x="${esc(x.id)}"><div class="grow"><div style="font-weight:600">${esc(x.name)}</div>
       <div class="tiny muted">${esc((x.categories || []).join(', ') || 'No category')}${x.loadType === 'machine' ? ' · machine reading' : ''}${lu.get(x.id) ? ` · last ${fmtDate(lu.get(x.id))}` : ''}</div></div><span class="muted">›</span></button>`).join('')}</div>
     ${list.length ? '' : '<div class="empty-state">No exercise matches.</div>'}`;
+}
+/* Most recently used first; an exercise not used yet sorts by when it was created, so a new one shows at the top. */
+const byRecent = lu => (a, b) => (lu.get(b.id) || b.createdAt || '').localeCompare(lu.get(a.id) || a.createdAt || '') || a.name.localeCompare(b.name);
+const sameName = n => S.exercises.find(x => x.name.trim().toLowerCase() === n.trim().toLowerCase());
+/* "Create" row for a typed name that does not exist yet (Exercises tab and workout picker). */
+function createRow(q, toWorkout = false) {
+  q = q.trim(); if (!q || sameName(q)) return '';
+  return `<button class="item" data-act="newExercise" data-name="${esc(q)}" ${toWorkout ? 'data-w="1"' : ''}><b>+ Create “${esc(q)}”</b></button>`;
 }
 function historySessions() {
   const out = [];
@@ -421,7 +441,7 @@ function openSheet(html, opt = {}) {
   sh.classList.add('on'); $('#scrim').classList.add('on');
 }
 function closeSheet() {
-  const sh = $('#sheet'); sh.classList.remove('on'); $('#scrim').classList.remove('on'); K = null; VS = null;
+  const sh = $('#sheet'); sh.classList.remove('on'); $('#scrim').classList.remove('on'); K = null; VS = null; NX = null;
   document.querySelectorAll('.cell.editing').forEach(c => c.classList.remove('editing'));
   if (document.activeElement && sh.contains(document.activeElement)) document.activeElement.blur();
 }
@@ -568,13 +588,24 @@ const act = {
     save(); closeSheet(); render();
   },
   addExercise() { pickerQ = ''; renderPicker(); },
+  newExercise(d) { NX = { name: d.name || '', kind: 'wr', machine: false, cats: [], toWorkout: !!d.w }; renderNewExercise(); },
+  nxKind(d) { if (!NX) return; NX.kind = d.v; nxSync(); },
+  nxLoad(d) { if (!NX) return; NX.machine = d.v === 'machine'; nxSync(); },
+  nxCat(d) { if (!NX) return; NX.cats = NX.cats.includes(d.v) ? NX.cats.filter(c => c !== d.v) : [...NX.cats, d.v]; nxSync(); },
+  saveExercise() {
+    if (!NX) return;
+    const name = $('#nxname').value.replace(/\s+/g, ' ').trim(), err = $('#nxerr');
+    const dup = name && sameName(name);
+    if (!name || dup) { err.textContent = dup ? `“${dup.name}” is already in your list. Use a different name.` : 'Type a name first.'; $('#nxname').focus(); return; }
+    const fields = [...KINDS[NX.kind].fields], id = 'x-' + uid().slice(0, 8), toWorkout = NX.toWorkout;
+    S.exercises.push({ id, name, categories: NX.cats, equipment: null, loadType: NX.machine && fields.includes('weight') ? 'machine' : 'weight', fields,
+      favorite: false, note: '', legacyNames: [], createdAt: new Date().toISOString() });
+    reindex();
+    if (toWorkout) return act.pick({ x: id });
+    ui.exQ = ''; save(); closeSheet(); render(); scrollTo(0, 0); toast(`Added ${name}`);
+  },
   pick(d) {
-    let id = d.x;
-    if (d.create) {
-      const name = d.create.trim(); id = 'x-' + uid().slice(0, 8);
-      S.exercises.push({ id, name, categories: [], equipment: null, loadType: 'weight', fields: ['reps', 'weight'], favorite: false, note: '', legacyNames: [] });
-      reindex();
-    }
+    const id = d.x;
     const w = curW(); w.entries.push({ exerciseId: id, note: '', sets: newSetsFor(id, w) });
     save(); closeSheet(); render();
     const cards = document.querySelectorAll('#view .card'); cards[cards.length - 1]?.scrollIntoView({ block: 'center' });
@@ -606,7 +637,7 @@ const act = {
   varClear() { if (!VS) return; VS.sel = []; renderVarSheet(); },
   varNew() {
     if (!VS) return;
-    const v = cleanTag($('#newvar') && $('#newvar').value); if (!v) return;
+    const v = canonTag(cleanTag($('#newvar') && $('#newvar').value)); if (!v) return;
     const hit = tagCounts(null).find(t => t.toLowerCase() === v.toLowerCase()) || v;   // reuse existing spelling
     if (!VS.sel.includes(hit)) VS.sel.push(hit);
     renderVarSheet();
@@ -667,11 +698,45 @@ function renderVarSheet() {
     <p class="tiny muted" style="margin:0 4px 6px">Tap as many as apply.</p>
     <div class="chips" style="flex-wrap:wrap">${[...mine, ...extra].map(chip).join('') || '<span class="small muted">None used on this exercise yet.</span>'}</div>
     ${others.length ? `<p class="tiny muted" style="margin:12px 4px 6px">Used on other exercises</p><div class="chips" style="flex-wrap:wrap">${others.map(chip).join('')}</div>` : ''}
-    <div class="row" style="margin-top:12px"><input id="newvar" placeholder="New, e.g. Rest-pause" maxlength="30" aria-label="New variation" enterkeyhint="done">
+    <div class="row" style="margin-top:12px"><input id="newvar" placeholder="New, e.g. Tempo" maxlength="30" aria-label="New variation" enterkeyhint="done">
     <button class="btn" data-act="varNew">Add</button></div>
     <button class="btn pri full" style="margin-top:12px" data-act="varApply">${below > 0 ? `Apply to set ${VS.si + 1} and the ${below} below` : `Apply to set ${VS.si + 1}`}</button>
     ${below > 0 ? `<button class="btn full" style="margin-top:8px" data-act="varApply" data-only="1">This set only</button>` : ''}
     <button class="btn ghost full" style="margin-top:8px" data-act="close">Cancel</button>`);
+}
+/* ---------------- new exercise form ---------------- */
+let NX = null;   // {name, kind, machine, cats: [], toWorkout}
+const KINDS = {
+  wr: { label: 'Weight and reps', fields: ['reps', 'weight'] },
+  r: { label: 'Reps only', fields: ['reps'] },
+  t: { label: 'Time', fields: ['time'] },
+  td: { label: 'Time and distance', fields: ['time', 'distance'] }
+};
+function allCategories() {          // most used first
+  const c = new Map(); for (const x of S.exercises) for (const k of x.categories || []) c.set(k, (c.get(k) || 0) + 1);
+  return [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+}
+function renderNewExercise() {
+  const chip = (act, v, label) => `<button class="chip" data-act="${act}" data-v="${esc(v)}">${esc(label)}</button>`;
+  const cats = allCategories();
+  openSheet(`<div class="row" style="padding:0 2px 8px"><h3 class="grow">New exercise</h3><button class="btn ghost" style="padding:0 10px" data-act="close">Cancel</button></div>
+    <div class="scroll" style="padding:2px">
+      <input id="nxname" placeholder="Name, e.g. Zercher squat" maxlength="60" aria-label="Exercise name" aria-describedby="nxerr" value="${esc(NX.name)}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <p id="nxerr" class="small" role="alert" style="margin:6px 2px 0;color:var(--bad)"></p>
+      <p class="small muted" style="margin:10px 2px 6px">What you log</p>
+      <div class="chips" style="flex-wrap:wrap">${Object.entries(KINDS).map(([k, v]) => chip('nxKind', k, v.label)).join('')}</div>
+      <div id="nxload"><p class="small muted" style="margin:14px 2px 6px">Weight is</p>
+        <div class="chips" style="flex-wrap:wrap">${chip('nxLoad', 'weight', 'kg / lbs')}${chip('nxLoad', 'machine', 'Machine reading (Keiser)')}</div></div>
+      ${cats.length ? `<p class="small muted" style="margin:14px 2px 6px">Category (optional)</p><div class="chips" style="flex-wrap:wrap">${cats.map(c => chip('nxCat', c, c)).join('')}</div>` : ''}
+    </div>
+    <div style="padding:10px 0 calc(12px + var(--safe-b))"><button class="btn pri full" data-act="saveExercise">${NX.toWorkout ? 'Add to workout' : 'Add exercise'}</button></div>`, { full: true });
+  nxSync();
+  if (!NX.name) setTimeout(() => { const i = $('#nxname'); if (i) i.focus(); }, 250);
+}
+function nxSync() {                 // update the chips in place, so a half-typed name survives
+  const on = { nxKind: v => v === NX.kind, nxLoad: v => (v === 'machine') === NX.machine, nxCat: v => NX.cats.includes(v) };
+  document.querySelectorAll('#sheet .chip').forEach(b => { const is = on[b.dataset.act](b.dataset.v); b.classList.toggle('on', is); b.setAttribute('aria-pressed', is); });
+  $('#nxload').hidden = !KINDS[NX.kind].fields.includes('weight');
 }
 let pickerQ = '';
 function renderPicker() {
@@ -683,9 +748,8 @@ function renderPicker() {
 }
 function pickerListHtml() {
   const lu = lastUsedMap(); const q = pickerQ.trim().toLowerCase();
-  const list = S.exercises.filter(x => !q || x.name.toLowerCase().includes(q)).sort((a, b) => (lu.get(b.id) || '').localeCompare(lu.get(a.id) || '')).slice(0, 60);
-  const exact = S.exercises.some(x => x.name.toLowerCase() === q);
-  return `${q && !exact ? `<button class="item" data-act="pick" data-create="${esc(pickerQ.trim())}"><b>+ Create “${esc(pickerQ.trim())}”</b></button>` : ''}
+  const list = S.exercises.filter(x => !q || x.name.toLowerCase().includes(q)).sort(byRecent(lu)).slice(0, 60);
+  return `${q ? createRow(pickerQ, true) : '<button class="item" data-act="newExercise" data-w="1"><b>+ New exercise</b></button>'}
     ${list.map(x => `<button class="item" data-act="pick" data-x="${esc(x.id)}"><div class="grow">${esc(x.name)}<div class="tiny muted">${esc((x.categories || []).join(', '))}</div></div></button>`).join('')}`;
 }
 const inputs = {
@@ -715,7 +779,8 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.actInput; if (k && k !== 'restore' && k !== 'icloud' && inputs[k]) inputs[k](e.target); });
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.actInput; if (k === 'restore' || k === 'icloud') inputs[k](e.target); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S) save(true); else tickClock(); });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'newvar') { e.preventDefault(); act.varNew(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'newvar') { e.preventDefault(); act.varNew(); }
+  if (e.key === 'Enter' && e.target.id === 'nxname') { e.preventDefault(); e.target.blur(); } });
 
 /* ---------------- boot ---------------- */
 (async function boot() {

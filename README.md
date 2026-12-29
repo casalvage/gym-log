@@ -4,6 +4,7 @@ A personal, offline workout log for iPhone, rebuilt from the FitNotes workflow w
 
 - **Gym per workout** (e.g. MG, Bay, or any gym you add), so the same machine number at two gyms never gets mixed up. History filters by exercise × gym × variation, and "last time" numbers come from the same gym.
 - **Variation tags** in place of RPE. A set can carry several (e.g. BB + Rest-pause); pick from tags used before or add new ones. History filters combine tags (BB and Rest-pause = sets that had both).
+- **Add your own exercises** from the Exercises tab or while adding to a workout: name, what you log (weight and reps, reps, time, distance), kg/lbs or machine reading, category.
 - **Workout clock** in the top bar: time since the workout started. Tap it to jump back to the workout.
 - **Working kg/lbs switch** (1 kg = 2.205 lbs). Pneumatic machine readings (Keiser) are never converted.
 - **True dark mode**, no training-volume maths.
