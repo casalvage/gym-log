@@ -1,7 +1,7 @@
-/* Gym Log v0.3 - offline workout log. All data stays on this device (IndexedDB). */
+/* Gym Log v0.4 - offline workout log. All data stays on this device (IndexedDB). */
 {
 'use strict';
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const F = 2.205;                       // Atman's kg -> lbs factor
 const BOTH_GYMS_FROM = '2024-08-01';
 const GYM_COLORS = { MG: 'var(--mg)', Bay: 'var(--bay)' };
@@ -197,15 +197,17 @@ function renderTop() {
   if (!S) return;
   const titles = { today: 'Today', log: 'Log', exercises: 'Exercises', settings: 'Settings' };
   const st = backupStatus(); const a = activeWorkout();
-  $('#top').innerHTML = `<div class="toprow"><h1>${esc(ui.view === 'history' ? (EX.get(ui.exId) || {}).name || 'History' : titles[ui.tab])}</h1>
+  $('#top').innerHTML = `<div class="toprow"><h1>${esc(ui.view === 'history' ? (EX.get(ui.exId) || {}).name || 'History' : ui.view === 'workout' && a && a.id === ui.wid ? 'Workout' : titles[ui.tab])}</h1>
     ${a ? `<button class="clock num" data-act="openActive" aria-label="Time since workout started"><b></b><span id="clock">${elapsed(a.start)}</span></button>` : ''}
     <div class="unit" role="group" aria-label="Weight unit">
       <button data-act="unit" data-u="kg" class="${unit() === 'kg' ? 'on' : ''}" aria-pressed="${unit() === 'kg'}">kg</button>
       <button data-act="unit" data-u="lbs" class="${unit() === 'lbs' ? 'on' : ''}" aria-pressed="${unit() === 'lbs'}">lbs</button></div></div>
-    <div class="status"><span class="dot ${st.cls}"></span>${esc(st.text)}${saveOk ? '' : ' · <b style="color:var(--bad)">Not saving to this device</b>'}</div>`;
+    <div class="status ${st.cls === 'ok' && saveOk && ui.tab !== 'settings' ? 'quiet' : ''}"><span class="dot ${st.cls}"></span>${esc(st.text)}${saveOk ? '' : ' · <b style="color:var(--bad)">Not saving to this device</b>'}</div>`;
 }
+const svg = (d, s = 20) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = { left: svg('<path d="M15 5l-7 7 7 7"/>'), right: svg('<path d="M9 5l7 7-7 7"/>', 16), dots: svg('<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'), back: svg('<path d="M9 5h11v14H9l-6-7zM12.5 9.5l5 5M17.5 9.5l-5 5"/>', 24) };
 const ICON = {
-  today: '<path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  today: '<circle cx="12" cy="13" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 9v4l2.5 2M9.5 2.8h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   log: '<rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   exercises: '<path d="M3 12h18M6 8v8M18 8v8M3.5 10v4M20.5 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   settings: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
@@ -258,9 +260,9 @@ function viewLog() {
   const list = ui.day ? workoutsOn(ui.day) : [];
   const nCheck = S.workouts.filter(needsGymCheck).length;
   return `<div class="card"><div class="row" style="margin-bottom:8px">
-      <button class="btn ghost" data-act="month" data-d="-1" aria-label="Previous month">‹</button>
+      <button class="btn ghost" data-act="month" data-d="-1" aria-label="Previous month">${I.left}</button>
       <div class="grow" style="text-align:center;font-weight:700">${MONTHS[m]} ${y}</div>
-      <button class="btn ghost" data-act="month" data-d="1" aria-label="Next month">›</button></div>
+      <button class="btn ghost" data-act="month" data-d="1" aria-label="Next month">${I.right}</button></div>
     <div class="cal">${cells}</div>
     <div class="row tiny muted" style="margin-top:10px;gap:14px">${S.gyms.map(g => `<span class="row" style="gap:5px"><span class="dot" style="background:${gymColor(g.id)}"></span>${esc(g.name)}</span>`).join('')}<span class="row" style="gap:5px"><span class="dot"></span>Unassigned</span></div></div>
     ${nCheck ? `<button class="btn full" style="margin-bottom:12px" data-act="checkList">Check gym on ${nCheck} workout${nCheck > 1 ? 's' : ''}</button>` : ''}
@@ -280,8 +282,8 @@ function workoutCard(w) {
 function viewWorkout(w) {
   if (!w) { ui.view = null; return viewToday(); }
   const check = needsGymCheck(w) ? `<div class="banner">Gym was guessed from the weights and the first two exercises disagree. Pick the right gym above, or <button style="text-decoration:underline" data-act="confirmGym">keep ${esc(gymName(w.gym))}</button>.</div>` : '';
-  return `<div class="row" style="margin-bottom:10px"><button class="btn ghost" data-act="back" aria-label="Back">‹ Back</button><span class="grow"></span>
-      <button class="btn ghost" data-act="workoutMenu">•••</button></div>
+  return `<div class="row" style="margin-bottom:10px"><button class="btn ghost" data-act="back" aria-label="Back">${I.left}Back</button><span class="grow"></span>
+      <button class="btn ghost" data-act="workoutMenu" aria-label="Workout options">${I.dots}</button></div>
     <div class="card"><input aria-label="Workout name" data-act-input="wname" value="${esc(w.name || 'Workout')}" style="font-weight:700;font-size:18px;background:none;border:0;padding:0">
       <div class="small muted" style="margin:4px 0 10px">${fmtDate(w.start)} · ${fmtTime(w.start)}${w.end ? ` – ${fmtTime(w.end)}` : ' · in progress'}${w.bodyweightKg ? ` · Body weight ${unit() === 'kg' ? trim(w.bodyweightKg) : trim(w.bodyweightKg * F)} ${unit()}` : ''}</div>
       <div class="chips">${S.gyms.map(g => `<button class="chip ${w.gym === g.id ? 'on' : ''}" data-act="setGym" data-g="${esc(g.id)}">${esc(g.name)}</button>`).join('')}<button class="chip" data-act="addGym">+ Gym</button></div></div>
@@ -293,18 +295,18 @@ function viewWorkout(w) {
 function entryCard(w, e, ei) {
   const x = EX.get(e.exerciseId) || { name: 'Unknown exercise', fields: ['reps', 'weight'], loadType: 'weight' };
   const prev = previousEntry(e.exerciseId, w.start, w.gym);
-  const hint = prev ? `Last${prev.sameGym ? ` at ${esc(gymName(prev.w.gym))}` : ` (${esc(gymName(prev.w.gym))})`} · ${fmtDate(prev.w.start)}: ${prev.e.sets.filter(s => !s.warmup).map(s => esc(setLine(x, s)) + (s.variation ? ` <span style="color:var(--acc)">${esc(s.variation)}</span>` : '')).join(', ')}` : 'First time logging this exercise';
-  const head = cols(x).map(f => `<th>${esc(fieldLabel(x, f))}</th>`).join('');
+  const hint = prev ? `<div>Last ${prev.sameGym ? 'at' : 'time, at'} ${esc(gymName(prev.w.gym))}, ${fmtDate(prev.w.start)}</div><div class="lsets num">${prev.e.sets.filter(s => !s.warmup).map(s => `<span><b>${esc(setLine(x, s).replace(` ${unit()}`, ''))}</b>${s.variation ? ` ${esc(s.variation)}` : ''}</span>`).join('')}</div>` : 'First time logging this exercise';
+  const head = cols(x).map(f => `<th class="n">${esc(fieldLabel(x, f))}</th>`).join('');
   const rows = e.sets.map((s, si) => `<tr class="${s.warmup ? 'warm' : ''}"><td>${s.warmup ? 'W' : e.sets.slice(0, si + 1).filter(t => !t.warmup).length}</td>
-      ${cols(x).map(f => { const v = fieldOut(x, s, f); return `<td><button class="cell num ${v === '' ? 'empty' : ''}" data-act="edit" data-e="${ei}" data-s="${si}" data-f="${f}" aria-label="${esc(fieldLabel(x, f))}">${v === '' ? '–' : esc(v)}</button></td>`; }).join('')}
-      <td><button class="cell var ${s.variation ? '' : 'empty'}" data-act="variation" data-e="${ei}" data-s="${si}" aria-label="Variation">${esc(s.variation || '–')}</button></td>
-      <td style="width:48px"><button class="tick ${s.done ? 'on' : ''}" data-act="tick" data-e="${ei}" data-s="${si}" aria-label="Done" aria-pressed="${!!s.done}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></td></tr>`).join('');
-  return `<div class="card"><div class="row"><button class="exname grow" data-act="history" data-x="${esc(e.exerciseId)}">${esc(x.name)} ›</button>
-      <button class="btn ghost" style="min-height:36px;padding:0 8px" data-act="entryMenu" data-e="${ei}" aria-label="Exercise options">•••</button></div>
+      ${cols(x).map(f => { const v = fieldOut(x, s, f); return `<td><button class="cell num ${v === '' ? 'empty' : v.length > 5 ? 'xlong' : v.length > 4 ? 'long' : ''}" data-act="edit" data-e="${ei}" data-s="${si}" data-f="${f}" aria-label="${esc(fieldLabel(x, f))}">${v === '' ? '–' : esc(v)}</button></td>`; }).join('')}
+      <td><button class="cell var ${s.variation ? '' : 'empty'}" data-act="variation" data-e="${ei}" data-s="${si}" aria-label="Variation"><span>${esc(s.variation || '–')}</span></button></td>
+      <td><button class="tick ${s.done ? 'on' : ''}" data-act="tick" data-e="${ei}" data-s="${si}" aria-label="Done" aria-pressed="${!!s.done}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></td></tr>`).join('');
+  return `<div class="card"><div class="row"><button class="exname grow" data-act="history" data-x="${esc(e.exerciseId)}"><span>${esc(x.name)}</span>${I.right}</button>
+      <button class="btn ghost" data-act="entryMenu" data-e="${ei}" aria-label="Exercise options">${I.dots}</button></div>
     <div class="last">${hint}</div>
     ${e.note ? `<div class="small" style="margin-top:4px;color:#c8c8ce">Note: ${esc(e.note)}</div>` : ''}
-    <table class="sets"><thead><tr><th></th>${head}<th>Variation</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-    <button class="btn ghost full" style="margin-top:6px" data-act="addSet" data-e="${ei}">+ Add set</button></div>`;
+    <table class="sets"><thead><tr><th></th>${head}<th>Variation</th><th class="t"></th></tr></thead><tbody>${rows}</tbody></table>
+    <button class="btn text full" data-act="addSet" data-e="${ei}">+ Add set</button></div>`;
 }
 function curW() { return S.workouts.find(w => w.id === ui.wid); }
 function newSetsFor(exId, w) {
@@ -330,7 +332,7 @@ function exerciseListHtml() {     // list re-renders on typing; the search box i
   const list = S.exercises.filter(x => !q || x.name.toLowerCase().includes(q))
     .sort(byRecent(lu)).slice(0, 120);
   return `<div class="list">${createRow(ui.exQ)}${list.map(x => `<button class="item" data-act="history" data-x="${esc(x.id)}"><div class="grow"><div style="font-weight:600">${esc(x.name)}</div>
-      <div class="tiny muted">${esc((x.categories || []).join(', ') || 'No category')}${x.loadType === 'machine' ? ' · machine reading' : ''}${lu.get(x.id) ? ` · last ${fmtDate(lu.get(x.id))}` : ''}</div></div><span class="muted">›</span></button>`).join('')}</div>
+      <div class="tiny muted">${esc((x.categories || []).join(', ') || 'No category')}${x.loadType === 'machine' ? ' · machine reading' : ''}${lu.get(x.id) ? ` · last ${fmtDate(lu.get(x.id))}` : ''}</div></div><span class="muted">${I.right}</span></button>`).join('')}</div>
     ${list.length ? '' : '<div class="empty-state">No exercise matches.</div>'}`;
 }
 /* Most recently used first; an exercise not used yet sorts by when it was created, so a new one shows at the top. */
@@ -374,16 +376,17 @@ function viewHistory() {
   const lbl = v => v === 'all' ? 'All variations' : v === '__none' ? 'No variation' : v;
   const glbl = v => v === 'all' ? 'All gyms' : v === '__none' ? 'Unassigned' : gymName(v);
   const sess = historySessions();
-  return `<div class="row" style="margin-bottom:8px"><button class="btn ghost" data-act="back">‹ Back</button></div>
+  return `<div class="row" style="margin-bottom:8px"><button class="btn ghost" data-act="back">${I.left}Back</button></div>
     <div class="chips" style="margin-bottom:8px">${gchips.map(g => `<button class="chip ${ui.hGym === g ? 'on' : ''}" data-act="hGym" data-v="${esc(g)}">${esc(glbl(g))}</button>`).join('')}</div>
     <div class="chips" style="margin-bottom:${ui.hTags.length > 1 ? 4 : 10}px">${vchips.map(v => `<button class="chip ${vOn(v) ? 'on' : ''}" data-act="hVar" data-v="${esc(v)}" aria-pressed="${vOn(v)}">${esc(lbl(v))}</button>`).join('')}</div>
     ${ui.hTags.length > 1 ? `<p class="tiny muted" style="margin:0 0 10px">Sets tagged ${esc(ui.hTags.join(' and '))}</p>` : ''}
     <div class="card"><div class="small muted">Best ${x.fields.includes('weight') ? (x.loadType === 'machine' ? 'reading' : unit()) : 'value'} per session · ${sess.length} session${sess.length === 1 ? '' : 's'}</div>
       <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Progress chart"></svg></div></div>
     ${sess.length ? sess.map(({ w, e, sets }) => `<div class="hist"><div class="row small"><span class="grow muted">${fmtDate(w.start)} · ${esc(w.name || 'Workout')}</span>${gymTag(w.gym)}</div>
-      ${sets.map(s => `<div class="sl num"><span>${esc(setLine(x, s) || '–')}</span><span class="grow" style="color:var(--acc)">${esc(s.variation || '')}</span></div>`).join('')}
+      ${sets.map(s => `<div class="sl num"><b>${esc(setLine(x, s) || '–')}</b><span>${tagsOf(s).map(v => `<i>${esc(v)}</i>`).join('')}</span></div>`).join('')}
       ${e.note ? `<div class="tiny muted">Note: ${esc(e.note)}</div>` : ''}</div>`).join('') : '<div class="empty-state">No sessions match these filters.</div>'}`;
 }
+const keepChips = fn => { const x = [...document.querySelectorAll('#view .chips')].map(c => c.scrollLeft); fn(); document.querySelectorAll('#view .chips').forEach((c, i) => c.scrollLeft = x[i] || 0); };
 let chartRO = null;
 function drawChart() {
   const svg = $('#chart'); if (!svg) return;
@@ -395,12 +398,14 @@ function drawChart() {
     if (!W || pts.length < 2) { svg.innerHTML = `<text x="8" y="24" fill="#8d8d96" font-size="13">${pts.length ? 'One session so far' : 'No data'}</text>`; return; }
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const L = 44, R = 10, T = 12, B = 22;
+    const L = 44, R = 14, T = 12, B = 22;
     const sx = t => L + (x1 === x0 ? 0.5 : (t - x0) / (x1 - x0)) * (W - L - R);
-    const sy = v => T + (y1 === y0 ? 0.5 : 1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const span = Math.max(y1 - y0, Math.abs(y1) * 0.15) || 1, mid = (y0 + y1) / 2;      // small changes stay small on screen
+    const sy = v => T + (0.5 - (v - mid) / span) * (H - T - B);
     const d = pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join('');
     svg.innerHTML = `<line x1="${L}" x2="${W - R}" y1="${sy(y1)}" y2="${sy(y1)}" stroke="#26262d"/><line x1="${L}" x2="${W - R}" y1="${sy(y0)}" y2="${sy(y0)}" stroke="#26262d"/>
       <text x="${L - 6}" y="${sy(y1) + 4}" fill="#8d8d96" font-size="11" text-anchor="end">${trim(y1)}</text>
+      ${`<circle cx="${sx(xs.at(-1)).toFixed(1)}" cy="${sy(ys.at(-1)).toFixed(1)}" r="5" fill="#f4f4f5"/>`}
       <text x="${L - 6}" y="${sy(y0) + 4}" fill="#8d8d96" font-size="11" text-anchor="end">${trim(y0)}</text>
       <path d="${d}" fill="none" stroke="#4c8dff" stroke-width="2" stroke-linejoin="round"/>
       ${pts.length <= 80 ? pts.map(p => `<circle cx="${sx(p[0]).toFixed(1)}" cy="${sy(p[1]).toFixed(1)}" r="2.6" fill="#4c8dff"/>`).join('') : ''}
@@ -475,7 +480,7 @@ function renderKeypad() {
     <button class="btn ghost small" data-act="delSet">Delete set</button></div>
     <div class="kp">${['1', '2', '3'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="alt" data-act="key" data-k="-">−${step}</button><button class="alt" data-act="key" data-k="+">+${step}</button>
       ${['4', '5', '6'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="alt" data-act="key" data-k="clear">Clear</button><button class="alt" data-act="key" data-k="next">Next</button>
-      ${['7', '8', '9'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="alt" data-act="key" data-k="back" aria-label="Delete">⌫</button><button class="go" data-act="key" data-k="done" style="grid-row:span 2">Done</button>
+      ${['7', '8', '9'].map(k => `<button data-act="key" data-k="${k}">${k}</button>`).join('')}<button class="alt" data-act="key" data-k="back" aria-label="Delete">${I.back}</button><button class="go" data-act="key" data-k="done" style="grid-row:span 2">Done</button>
       <button data-act="key" data-k=".">.</button><button data-act="key" data-k="0">0</button><button data-act="key" data-k="00">00</button><span></span></div>`);
 }
 const stepOf = () => (K.f === 'weight' && K.machine) ? 0.5 : STEP[K.f];
@@ -611,17 +616,17 @@ const act = {
     const cards = document.querySelectorAll('#view .card'); cards[cards.length - 1]?.scrollIntoView({ block: 'center' });
   },
   history(d) { if (ui.view === 'workout') ui.from = { view: 'workout', wid: ui.wid }; ui.view = 'history'; ui.exId = d.x; ui.hGym = 'all'; ui.hTags = []; ui.hNone = false; render(); scrollTo(0, 0); },
-  hGym(d) { ui.hGym = d.v; render(); },
+  hGym(d) { ui.hGym = d.v; keepChips(render); },
   hVar(d) {                       // tags combine (AND): pick BB and Rest-pause to see sets that had both
     if (d.v === 'all') { ui.hTags = []; ui.hNone = false; }
     else if (d.v === '__none') { ui.hNone = !ui.hNone; ui.hTags = []; }
     else { ui.hNone = false; ui.hTags = ui.hTags.includes(d.v) ? ui.hTags.filter(t => t !== d.v) : [...ui.hTags, d.v]; }
-    render();
+    keepChips(render);
   },
   edit(d) { openKeypad(+d.e, +d.s, d.f); },
   key(d) { if (K) keypadKey(d.k); },
   delSet() { const w = curW(); const e = w.entries[K.ei]; e.sets.splice(K.si, 1); save(); closeSheet(); render(); },
-  tick(d) { const s = curW().entries[+d.e].sets[+d.s]; s.done = !s.done; save(); render(); },
+  tick(d, b) { const s = curW().entries[+d.e].sets[+d.s]; s.done = !s.done; save(); b.classList.toggle('on', s.done); b.setAttribute('aria-pressed', s.done); },
   addSet(d) {
     const e = curW().entries[+d.e]; const last = e.sets[e.sets.length - 1];
     e.sets.push(last ? { ...last, done: false, warmup: false } : blankSet(EX.get(e.exerciseId)));
@@ -750,7 +755,7 @@ function pickerListHtml() {
   const lu = lastUsedMap(); const q = pickerQ.trim().toLowerCase();
   const list = S.exercises.filter(x => !q || x.name.toLowerCase().includes(q)).sort(byRecent(lu)).slice(0, 60);
   return `${q ? createRow(pickerQ, true) : '<button class="item" data-act="newExercise" data-w="1"><b>+ New exercise</b></button>'}
-    ${list.map(x => `<button class="item" data-act="pick" data-x="${esc(x.id)}"><div class="grow">${esc(x.name)}<div class="tiny muted">${esc((x.categories || []).join(', '))}</div></div></button>`).join('')}`;
+    ${list.map(x => `<button class="item" data-act="pick" data-x="${esc(x.id)}"><div class="grow"><div style="font-weight:600">${esc(x.name)}</div><div class="tiny muted">${esc((x.categories || []).join(', ') || 'No category')}${lu.get(x.id) ? ` · last ${fmtDate(lu.get(x.id))}` : ''}</div></div></button>`).join('')}`;
 }
 const inputs = {
   wname(el) { const w = curW(); if (w) { w.name = el.value.slice(0, 60); save(); } },
